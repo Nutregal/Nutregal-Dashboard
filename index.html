@@ -185,14 +185,33 @@
      del sidebar se oculta en pantallas angostas y ahí este es el único. */
   .topstamp { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
 
-  select.msel, button.act {
+  button.msel, button.act {
     font: 500 13px "Plus Jakarta Sans", system-ui, sans-serif;
     border: 1px solid var(--line); background: var(--card); color: var(--ink);
     border-radius: 8px; padding: 9px 12px; cursor: pointer;
   }
   button.act { background: var(--rail); color: #fff; border-color: var(--rail); font-weight: 600; }
   button.act:hover { background: var(--rail-2); }
-  select.msel:focus-visible, button.act:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+  button.msel:focus-visible, button.act:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+
+  button.msel { display: inline-flex; align-items: center; gap: 10px; min-width: 168px; justify-content: space-between; }
+  button.msel svg { width: 12px; height: 12px; color: var(--ink-3); flex: none; }
+  .mselwrap { position: relative; }
+  .mselwrap[hidden] { display: none; }
+  .mpop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; width: 296px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.14); padding: 10px; }
+  .mpop .mtodos { width: 100%; text-align: left; font: 600 13px "Plus Jakarta Sans", system-ui, sans-serif; color: var(--ink);
+    background: none; border: 0; border-radius: 7px; padding: 8px 9px; cursor: pointer; }
+  .mpop .mtodos[aria-pressed="true"] { background: var(--green-soft); color: var(--green); }
+  .manio { border-top: 1px solid var(--line-soft); padding: 8px 2px 4px; margin-top: 4px; }
+  .manio label { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; cursor: pointer; padding: 2px 7px 6px; }
+  .manio input { accent-color: var(--green); width: 15px; height: 15px; margin: 0; }
+  .mgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .mgrid button { font: 500 12.5px "Plus Jakarta Sans", system-ui, sans-serif; color: var(--ink-2); background: var(--line-soft);
+    border: 1px solid transparent; border-radius: 7px; padding: 6px 0; cursor: pointer; }
+  .mgrid button:hover { border-color: var(--line); color: var(--ink); }
+  .mgrid button[aria-pressed="true"] { background: var(--green); color: var(--card); font-weight: 700; }
+  .mhint { margin: 8px 7px 2px; color: var(--ink-3); font-size: 11.5px; }
 
   .body { padding: 24px 30px 60px; display: flex; flex-direction: column; gap: 18px; }
   section[hidden] { display: none !important; }
@@ -381,7 +400,10 @@
       </div>
       <div class="controls">
         <span class="topstamp num" id="top-stamp"></span>
-        <select class="msel num" id="msel" aria-label="Filtrar por mes"></select>
+        <div class="mselwrap" id="mselwrap">
+          <button class="msel num" id="msel" aria-haspopup="true" aria-expanded="false" aria-label="Filtrar por meses"><span id="msel-lbl">Todos los meses</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <div class="mpop" id="msel-pop" hidden></div>
+        </div>
         <button class="act" id="copy">Copiar tabla</button>
       </div>
     </div>
@@ -457,7 +479,7 @@ const VISTAS = [
   { id:"calidad",         nom:"Calidad de datos", sub:"Lo que conviene tener en cuenta antes de leer los números de arriba." }
 ];
 
-let DATA = null, CANALES = null, MAPA = new Map(), SUBMAPA = new Map(), mes = "todos", vista = "resumen";
+let DATA = null, CANALES = null, MAPA = new Map(), SUBMAPA = new Map(), sel = new Set(), vista = "resumen";
 const abiertos = new Set();
 let fcGrupo = "producto";
 const fcAbiertos = new Set();
@@ -468,17 +490,18 @@ const tieneCanal = (c) => MAPA.has(norm(c));
 const subcanalDe = (c) => SUBMAPA.get(norm(c)) || null;
 const excluido = (c) => !!(CANALES && (CANALES.excluir || []).some(e => norm(e) === norm(c)));
 const meses = () => (DATA.serie_mensual || []).map(d => d.mes);
-const serieSel = () => mes === "todos"
-  ? (DATA.serie_mensual || [])
-  : (DATA.serie_mensual || []).filter(d => d.mes === mes);
+// Meses elegidos en el segmentador. Vacío = todos los meses.
+const todos = () => sel.size === 0;
+const enSel = (m) => sel.size === 0 || sel.has(m);
+const serieSel = () => (DATA.serie_mensual || []).filter(d => enSel(d.mes));
 
 function filasCliente() {
   const f = (DATA.por_cliente || []).filter(r => !excluido(r.cliente));
-  return mes === "todos" ? f : f.filter(r => r.mes === mes);
+  return f.filter(r => enSel(r.mes));
 }
 function filasSku() {
   const f = DATA.por_sku || [];
-  return mes === "todos" ? f : f.filter(r => r.mes === mes);
+  return f.filter(r => enSel(r.mes));
 }
 const totales = (filas) => filas.reduce((a, r) => ({
   cajas: a.cajas + (r.cajas || 0), kilos: a.kilos + (r.kilos || 0), neto: a.neto + (r.neto || 0)
@@ -541,7 +564,7 @@ function columnas(serie, campo, fmt, color) {
   serie.forEach((d, i) => {
     const v = d[campo] || 0, cx = ML + band * i + band / 2;
     const h = Math.max(0, MT + ih - y(v)), r = Math.min(4, bw / 2, h);
-    const dim = mes !== "todos" && d.mes !== mes;
+    const dim = !enSel(d.mes);
     if (h > 0) s += '<path d="M' + (cx - bw / 2) + ' ' + (MT + ih) + ' V' + (y(v) + r) +
       ' q0 ' + (-r) + ' ' + r + ' ' + (-r) + ' h' + (bw - 2 * r) + ' q' + r + ' 0 ' + r + ' ' + r +
       ' V' + (MT + ih) + ' Z" fill="' + color + '" opacity="' + (dim ? .26 : 1) + '"/>';
@@ -605,7 +628,13 @@ function armarHits(host, fmt) {
   host.querySelectorAll(".hit").forEach(el => {
     el.addEventListener("mousemove", e => showTip(e, mesLargo(el.dataset.m), fmt(+el.dataset.v)));
     el.addEventListener("mouseleave", hideTip);
-    el.addEventListener("click", () => setMes(el.dataset.m === mes ? "todos" : el.dataset.m));
+    // Clic: ese mes solo (o volver a todos). Ctrl/Cmd + clic: lo suma o lo saca.
+    el.addEventListener("click", e => {
+      const m = el.dataset.m;
+      if (e.ctrlKey || e.metaKey) { sel.has(m) ? sel.delete(m) : sel.add(m); }
+      else sel = (sel.size === 1 && sel.has(m)) ? new Set() : new Set([m]);
+      aplicarSel();
+    });
   });
 }
 
@@ -615,8 +644,10 @@ const tile = (cls, ico, k, v, extra) =>
 
 function deltaCajas() {
   const serie = DATA.serie_mensual || [];
-  if (mes === "todos") return '<div class="delta flat">' + serie.length + ' meses</div>';
-  const i = serie.findIndex(d => d.mes === mes);
+  if (todos()) return '<div class="delta flat">' + serie.length + ' meses</div>';
+  if (sel.size > 1) return '<div class="delta flat">' + etiquetaSel() + '</div>';
+  const unico = [...sel][0];
+  const i = serie.findIndex(d => d.mes === unico);
   if (i < 1) return '<div class="delta flat">sin mes previo</div>';
   const prev = serie[i - 1].cajas || 0, act = serie[i].cajas || 0;
   if (!prev) return '<div class="delta flat">sin base de comparación</div>';
@@ -678,7 +709,7 @@ const abiertosCli = new Set();
 // Filas cliente x SKU del período elegido (alimentan la apertura por producto).
 function filasCliSku() {
   const f = (DATA.por_cliente_sku || []).filter(r => !excluido(r.cliente));
-  return mes === "todos" ? f : f.filter(r => r.mes === mes);
+  return f.filter(r => enSel(r.mes));
 }
 const conKilos = () => (DATA.por_cliente_sku || []).some(r => r.kilos != null);
 
@@ -741,7 +772,8 @@ function vCanales() {
     '<p class="note">' + nota + '</p>' + aviso + '</div>' + seg + '</div><div class="tw"><table>' +
     '<thead><tr><th class="l">' + (porProducto ? "Canal / subcanal / producto" : "Canal / subcanal / cliente / producto") +
     '</th><th>Cajas</th><th>Kilos</th><th>$/kg</th><th>Neto</th><th>% volumen</th></tr></thead>' +
-    '<tbody>' + (cuerpo || '<tr><td class="l" colspan="6">Sin datos para este mes.</td></tr>') + '</tbody></table></div></div>';
+    '<tbody>' + (cuerpo ? cuerpo + '<tr class="tot"><td class="l">Total</td>' + celdas(totales(filas)) + '<td class="num">100%</td></tr>'
+      : '<tr><td class="l" colspan="6">Sin datos para los meses elegidos.</td></tr>') + '</tbody></table></div></div>';
   const host = $("#v-canales");
   host.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => { canalDetalle = b.dataset.d; render(); }));
   const toggle = (set, k) => { set.has(k) ? set.delete(k) : set.add(k); render(); };
@@ -784,7 +816,7 @@ function vProductos() {
 }
 
 function vReconocimientos() {
-  const rs = (DATA.reconocimientos || []).filter(r => mes === "todos" || r.mes === mes);
+  const rs = (DATA.reconocimientos || []).filter(r => enSel(r.mes));
   const total = rs.reduce((a, r) => a + (r.neto || 0), 0);
   const pc = new Map();
   rs.forEach(r => pc.set(r.concepto, (pc.get(r.concepto) || 0) + (r.neto || 0)));
@@ -1148,10 +1180,71 @@ function setVista(id) {
   const v = VISTAS.find(x => x.id === id);
   $("#vtitle").textContent = v.nom;
   $("#vsub").textContent = v.sub;
-  $("#msel").hidden = SIN_MES.has(id);
+  $("#mselwrap").hidden = SIN_MES.has(id);
   render();
 }
-const setMes = (m) => { mes = m; $("#msel").value = m; render(); };
+// ---------------------------------------------------------------------------
+// Segmentador de meses: varios meses, o años enteros
+// ---------------------------------------------------------------------------
+const anios = () => [...new Set(meses().map(m => m.slice(0, 4)))];
+const mesesDe = (y) => meses().filter(m => m.startsWith(y));
+function etiquetaSel() {
+  if (todos()) return "Todos los meses";
+  const ms = meses().filter(m => sel.has(m));
+  if (ms.length === 1) return mesLargo(ms[0]);
+  const enteros = anios().filter(y => mesesDe(y).every(m => sel.has(m)));
+  const sueltos = ms.filter(m => !enteros.includes(m.slice(0, 4)));
+  if (enteros.length && !sueltos.length) return (enteros.length === 1 ? "Año " : "Años ") + enteros.join(" + ");
+  // meses consecutivos: rango
+  const todosM = meses(), idx = ms.map(m => todosM.indexOf(m));
+  if (idx.every((v, i) => !i || v === idx[i - 1] + 1)) return mesCorto(ms[0]) + " a " + mesCorto(ms[ms.length - 1]);
+  return ms.length + " meses";
+}
+function pintarSegmentador() {
+  $("#msel-lbl").textContent = etiquetaSel();
+  const p = $("#msel-pop");
+  p.querySelector('[data-todos]').setAttribute("aria-pressed", String(todos()));
+  p.querySelectorAll("input[data-y]").forEach(cb => {
+    const ms = mesesDe(cb.dataset.y), n = ms.filter(m => sel.has(m)).length;
+    cb.checked = n === ms.length; cb.indeterminate = n > 0 && n < ms.length;
+  });
+  p.querySelectorAll("button[data-m]").forEach(b => b.setAttribute("aria-pressed", String(sel.has(b.dataset.m))));
+}
+function aplicarSel() {
+  // Si quedaron elegidos todos los meses, es lo mismo que "todos".
+  if (sel.size && meses().every(m => sel.has(m))) sel = new Set();
+  pintarSegmentador();
+  render();
+}
+function armarSegmentador() {
+  const p = $("#msel-pop");
+  p.innerHTML = '<button class="mtodos" data-todos>Todos los meses</button>' +
+    anios().slice().reverse().map(y =>
+      '<div class="manio"><label><input type="checkbox" data-y="' + y + '"> ' + y + '</label>' +
+      '<div class="mgrid">' + MES3.map((n, i) => {
+        const m = y + "-" + String(i + 1).padStart(2, "0");
+        return meses().includes(m) ? '<button data-m="' + m + '">' + n + '</button>' : '<span></span>';
+      }).join("") + '</div></div>').join("") +
+    '<p class="mhint">Clic en los meses que quieras sumar. El año marca o desmarca todos sus meses.</p>';
+  p.querySelector("[data-todos]").addEventListener("click", () => { sel = new Set(); aplicarSel(); });
+  p.querySelectorAll("input[data-y]").forEach(cb => cb.addEventListener("change", () => {
+    const ms = mesesDe(cb.dataset.y);
+    if (todos()) sel = new Set();          // venía de "todos": arrancar de cero
+    if (cb.checked) ms.forEach(m => sel.add(m)); else ms.forEach(m => sel.delete(m));
+    aplicarSel();
+  }));
+  p.querySelectorAll("button[data-m]").forEach(b => b.addEventListener("click", () => {
+    const m = b.dataset.m;
+    sel.has(m) ? sel.delete(m) : sel.add(m);
+    aplicarSel();
+  }));
+  const btn = $("#msel"), abrir = (v) => { p.hidden = !v; btn.setAttribute("aria-expanded", String(v)); };
+  btn.addEventListener("click", e => { e.stopPropagation(); abrir(p.hidden); });
+  p.addEventListener("click", e => e.stopPropagation());
+  document.addEventListener("click", () => abrir(false));
+  document.addEventListener("keydown", e => { if (e.key === "Escape") abrir(false); });
+  pintarSegmentador();
+}
 
 function render() {
   ({ resumen: vResumen, canales: vCanales, clientes: vClientes,
@@ -1208,9 +1301,7 @@ async function traer(url) {
   $("#nav").querySelectorAll("button").forEach(b =>
     b.addEventListener("click", () => setVista(b.dataset.v)));
 
-  $("#msel").innerHTML = '<option value="todos">Todos los meses</option>' +
-    meses().map(m => '<option value="' + m + '">' + mesLargo(m) + "</option>").join("");
-  $("#msel").addEventListener("change", e => setMes(e.target.value));
+  armarSegmentador();
   $("#copy").addEventListener("click", copiarTabla);
 
   setVista("resumen");
