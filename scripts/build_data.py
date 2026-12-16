@@ -116,6 +116,18 @@ CODIGO_PRODUCTO = {
 }
 ID_POR_CODIGO = {v: k for k, v in CODIGO_PRODUCTO.items()}
 
+# SKUs nuevos (dic-2026: Rusticas y Sabores en 80 g). Se cargan por CODIGO porque
+# su ITEM_ARTICULO_ID todavia no se conoce: build() lo busca en bq_ventas y los
+# suma a los diccionarios de arriba. Mientras no tengan ventas, se usan con un id
+# provisorio negativo para que igual aparezcan en el stock.
+PRODUCTOS_NUEVOS_POR_CODIGO = {
+    "201700723": "Rústicas Sal de Mar 80",
+    "201700724": "Rústicas Cebolla Caramelizada 80",
+    "201700725": "Rústicas Albahaca y Oliva 80",
+    "201700726": "Crema Ciboulette 80",
+    "201700727": "Jamón Serrano 80",
+}
+
 # Material POP: se compra y factura sin valor comercial, infla bultos. Excluir.
 ARTICULOS_POP = [31851, 31956, 31852, 31957, 32047, 32048]
 
@@ -293,6 +305,15 @@ WHERE articulo_id IN UNNEST(@pop)
 """
 
 # Control: articulos que aparecen y no estan clasificados en ninguna lista.
+Q_IDS_POR_CODIGO = BASE_CTE + """
+SELECT
+  TRIM(articulo)                                AS codigo,
+  ARRAY_AGG(DISTINCT articulo_id ORDER BY articulo_id) AS ids
+FROM base
+WHERE TRIM(articulo) IN UNNEST(@codigos_nuevos)
+GROUP BY codigo
+"""
+
 Q_SIN_CLASIFICAR = BASE_CTE + """
 SELECT
   articulo_id,
@@ -354,7 +375,26 @@ def _params():
             "no_comparables", "INT64", ARTICULOS_BULTO_NO_COMPARABLE
         ),
         bigquery.ScalarQueryParameter("umbral", "FLOAT64", UMBRAL_NETO_POR_BULTO),
+        bigquery.ArrayQueryParameter(
+            "codigos_nuevos", "STRING", list(PRODUCTOS_NUEVOS_POR_CODIGO)
+        ),
     ]
+
+
+def registrar_productos_nuevos(client: bigquery.Client) -> None:
+    """Suma los SKUs de PRODUCTOS_NUEVOS_POR_CODIGO a los diccionarios de producto,
+    con su ITEM_ARTICULO_ID real si ya tienen ventas, o con un id provisorio."""
+    ids = {r["codigo"]: r["ids"] for r in _run(client, Q_IDS_POR_CODIGO)}
+    for cod, nombre in PRODUCTOS_NUEVOS_POR_CODIGO.items():
+        if cod in ID_POR_CODIGO:
+            continue
+        lista = ids.get(cod) or [-int(cod[-4:])]
+        for aid in lista:
+            NOMBRES_PRODUCTO[aid] = nombre
+            CODIGO_PRODUCTO[aid] = cod
+            if aid not in ARTICULOS_PRODUCTO:
+                ARTICULOS_PRODUCTO.append(aid)
+        ID_POR_CODIGO[cod] = lista[0]
 
 
 def _client() -> bigquery.Client:
@@ -678,6 +718,7 @@ def historial_stock(path_previo: str, stock: dict, hoy: date) -> list[dict]:
 
 
 def build(client: bigquery.Client) -> dict:
+    registrar_productos_nuevos(client)
     por_cliente = _run(client, Q_MENSUAL_CLIENTE)
     por_sku = _run(client, Q_MENSUAL_SKU)
     reconocimientos = _run(client, Q_RECONOCIMIENTOS)
